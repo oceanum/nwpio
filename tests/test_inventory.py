@@ -55,6 +55,16 @@ class TestInventory:
             {"var": "VGRD", "level": "10 m above ground", "step": "instant"},
         ]
 
+    def test_message_kept_by_a_loose_filter_but_not_wanted(self, gfs, make_fetcher):
+        """Like GFS wind100m: the level filter also keeps TMP at that level."""
+        loose = {"typeOfLevel": "heightAboveGround"}
+        result = inv.inventory(
+            make_fetcher(gfs), gfs.paths[2], loose, variables=["u10", "v10"]
+        )
+        assert [s["var"] for s in result.select] == ["UGRD", "VGRD"]
+        assert len(result.notes) == 1 and "2t (t2m)" in result.notes[0]
+        assert "NOTES:" in inv.format_inventory(result)
+
     def test_ecmwf_select_block(self, ecmwf, make_fetcher):
         result = inv.inventory(make_fetcher(ecmwf), ecmwf.paths[1], WIND_FILTER)
         assert result.select == [

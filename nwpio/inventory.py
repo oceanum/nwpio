@@ -42,6 +42,7 @@ class Inventory:
     rows: List[InventoryRow]
     problems: List[str]
     select: List[Selector]
+    notes: List[str] = field(default_factory=list)
 
 
 def format_selector(selector: Selector) -> str:
@@ -94,6 +95,7 @@ def inventory(
     path: str,
     filter_by_keys: Optional[dict] = None,
     grib_file: Optional[str] = None,
+    variables: Optional[Sequence[str]] = None,
 ) -> Inventory:
     """Download one whole GRIB file and join its messages to its index.
 
@@ -101,6 +103,10 @@ def inventory(
         fetcher: Fetcher for the product's provider and mirrors.
         path: Path of the GRIB file relative to the mirrors.
         filter_by_keys: Decode filter to derive ``select`` entries for.
+        variables: Variables the task extracts. A message the filter keeps but
+            that decodes to another variable is left out of the select block:
+            the filter is looser than the task needs and there is no reason to
+            download it.
         grib_file: Where to keep the downloaded file, default a temp file that
             is removed afterwards. An existing file is reused.
     """
@@ -131,9 +137,16 @@ def inventory(
     for offset in by_offset:
         problems.append(f"index entry at offset {offset} is not a message start")
 
-    select = []
+    select, notes = [], []
     for row in rows:
         if not row.selected:
+            continue
+        if variables and row.keys["cfVarName"] not in variables:
+            notes.append(
+                f"message {row.keys['shortName']} ({row.keys['cfVarName']}) at "
+                f"offset {row.offset} passes the filter but is not one of the "
+                f"task's variables {list(variables)}: left out of select"
+            )
             continue
         if row.record is None:
             problems.append(f"filtered message at offset {row.offset} is not indexed")
@@ -146,7 +159,7 @@ def inventory(
                 "entries in this file, add fields to make it unique"
             )
         select.append(selector)
-    return Inventory(path, mirror.name, rows, problems, select)
+    return Inventory(path, mirror.name, rows, problems, select, notes)
 
 
 def format_inventory(inv: Inventory, only_selected: bool = False) -> str:
@@ -183,6 +196,8 @@ def format_inventory(inv: Inventory, only_selected: bool = False) -> str:
     ]
     if inv.problems:
         lines += ["", "PROBLEMS:", *(f"  {p}" for p in inv.problems)]
+    if inv.notes:
+        lines += ["", "NOTES:", *(f"  {n}" for n in inv.notes)]
     if inv.select:
         lines += ["", "select:", *(f"  - {format_selector(s)}" for s in inv.select)]
     return "\n".join(lines)
@@ -209,7 +224,7 @@ def check_select(
     mirror: Mirror,
     paths: Sequence[Tuple[int, str]],
     tasks: Dict[str, Sequence[Selector]],
-    max_workers: int = 8,
+    max_workers: int = 4,
 ) -> Dict[str, List[SelectorCheck]]:
     """Match every selector against the index of every file on one mirror.
 

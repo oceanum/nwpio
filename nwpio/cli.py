@@ -637,10 +637,12 @@ def inventory(
         if task and filter_keys:
             raise ValueError("Give --task or --filter-keys, not both")
         filter_by_keys = json.loads(filter_keys) if filter_keys else None
+        variables = None
         if task:
             if task not in (workflow_config.process or {}):
                 raise ValueError(f"Unknown process task: {task}")
             filter_by_keys = workflow_config.process[task].filter_by_keys
+            variables = workflow_config.process[task].variables
             if not filter_by_keys:
                 raise ValueError(f"Task {task} has no filter_by_keys")
 
@@ -657,6 +659,7 @@ def inventory(
             keys[lead_time],
             filter_by_keys=filter_by_keys,
             grib_file=str(grib_file) if grib_file else None,
+            variables=variables,
         )
     except Exception as e:
         logger.error(f"Inventory failed: {e}")
@@ -691,7 +694,7 @@ def check_select(
             "times. Default is the first one configured."
         ),
     ] = None,
-    max_workers: Annotated[int, typer.Option(help="Parallel index downloads")] = 8,
+    max_workers: Annotated[int, typer.Option(help="Parallel index downloads")] = 4,
 ):
     """Check select blocks against the index of every file of a cycle.
 
