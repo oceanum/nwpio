@@ -179,7 +179,7 @@ class TestIntegrity:
         gfs.session.fail(r"f002$", fakes.short_read, times=99)
         fetcher = self.fails(gfs, make_fetcher, tmp_path, "short read: 208 of 215")
         # Retried on each mirror before giving up
-        assert fetcher.retried == 3 * len(fetcher.mirrors)
+        assert fetcher.retried == fetcher.retries * len(fetcher.mirrors)
 
     def test_200_instead_of_206(self, gfs, make_fetcher, tmp_path):
         gfs.session.fail(r"f002$", fakes.ignore_range, times=99)

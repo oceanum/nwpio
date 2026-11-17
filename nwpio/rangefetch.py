@@ -157,6 +157,8 @@ class RangeFetcher:
         provider: Provider of the files.
         mirrors: Mirrors to try in order, default the provider's own order.
         retries: Extra attempts for a request that fails in a retryable way.
+            The default rides out about half a minute of trouble per request,
+            which the S3 mirrors need: they answer bursts with HTTP 503.
         backoff: Seconds before the first retry, doubling for each later one.
         timeout: Connect and read timeouts in seconds.
         session: Object with a requests-like ``get``, default one
@@ -168,7 +170,7 @@ class RangeFetcher:
         self,
         provider: Provider,
         mirrors: Optional[Sequence[Mirror]] = None,
-        retries: int = 3,
+        retries: int = 5,
         backoff: float = 1.0,
         timeout: tuple = (10, 120),
         session=None,
