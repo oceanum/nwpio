@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -35,6 +35,13 @@ class DownloadConfig(BaseModel):
         default=None,
         description="ECMWF 0p1 only: which split file to fetch, 'sfc' (surface) or 'pl' (pressure levels). "
         "Required for ECMWF 0p1, must be unset otherwise.",
+    )
+    mirrors: Optional[List[str]] = Field(
+        default=None,
+        description="Byte-range fetch only (process tasks with fetch: range): names "
+        "of the mirrors to try, in order. Default is every mirror of the product "
+        "in its built-in order, GFS: [gcs, aws, nomads], ECMWF: [gcs, aws, ecmwf]. "
+        "source_type and source_bucket do not apply to byte-range fetch.",
     )
     destination_bucket: Optional[str] = Field(
         default=None,
@@ -95,6 +102,15 @@ class DownloadConfig(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def validate_mirrors(self) -> "DownloadConfig":
+        """Mirror names must be known for the product."""
+        if self.mirrors is not None:
+            from nwpio.providers import get_provider
+
+            get_provider(self.product).get_mirrors(self.mirrors)
+        return self
+
     @field_validator("cycle")
     @classmethod
     def validate_cycle(cls, v: datetime, info) -> datetime:
@@ -145,6 +161,21 @@ class ProcessConfig(BaseModel):
     filter_by_keys: Optional[dict] = Field(
         default=None,
         description="Additional GRIB key filters (e.g., {'typeOfLevel': 'surface'})",
+    )
+    fetch: Literal["file", "range"] = Field(
+        default="file",
+        description="How GRIB data is fetched when processing from source: 'file' "
+        "(default) downloads each whole file, 'range' downloads only the messages "
+        "named by select, by byte range. 'range' needs select and filter_by_keys.",
+    )
+    select: Optional[List[Dict[str, str]]] = Field(
+        default=None,
+        description="Byte-range fetch: one entry per GRIB message wanted from each "
+        "file. An entry maps index fields to values and must match exactly one "
+        "message in every file. GFS fields: var, level, step (instant, average, "
+        "accumulation, max, min). ECMWF fields: those of the .index file, e.g. "
+        "param, levtype, levelist, number. Use 'nwpio inventory' to derive entries "
+        "and 'nwpio check-select' to check them.",
     )
     chunks: Optional[dict] = Field(
         default=None,
@@ -198,6 +229,43 @@ class ProcessConfig(BaseModel):
         "'datamesh' extra and the DATAMESH_TOKEN environment variable.",
     )
 
+    @field_validator("select", mode="before")
+    @classmethod
+    def normalise_select(cls, v: Any) -> Any:
+        """Index fields are text, so plain YAML numbers are accepted as text."""
+        if v is None:
+            return v
+        if not isinstance(v, list) or not all(isinstance(e, dict) for e in v):
+            raise ValueError("select must be a list of mappings")
+        out = []
+        for entry in v:
+            if not entry:
+                raise ValueError("select entries cannot be empty")
+            for key, value in entry.items():
+                # bool is an int subclass: YAML turns 'no' or 'on' into one
+                if isinstance(value, bool) or not isinstance(value, (str, int)):
+                    raise ValueError(
+                        f"select value for {key!r} must be text or an integer, got "
+                        f"{value!r}; quote it if YAML is converting it"
+                    )
+            out.append({str(k): str(val) for k, val in entry.items()})
+        if len({tuple(sorted(e.items())) for e in out}) != len(out):
+            raise ValueError("select has duplicate entries")
+        return out
+
+    @model_validator(mode="after")
+    def validate_fetch(self) -> "ProcessConfig":
+        """Range fetch needs a selection and a decode filter to check it against."""
+        if self.fetch == "range":
+            if not self.select:
+                raise ValueError("fetch: range requires a non-empty select list")
+            if not self.filter_by_keys:
+                raise ValueError(
+                    "fetch: range requires filter_by_keys, the fetched messages "
+                    "are checked against it"
+                )
+        return self
+
 
 class WorkflowConfig(BaseModel):
     """Combined configuration for download and process workflow."""
@@ -212,6 +280,20 @@ class WorkflowConfig(BaseModel):
     cleanup_grib: bool = Field(
         default=False, description="Delete GRIB files after all processing is complete"
     )
+
+    @model_validator(mode="after")
+    def validate_select(self) -> "WorkflowConfig":
+        """Reject select entries the product's index could never match."""
+        from nwpio.providers import get_provider
+
+        provider = get_provider(self.download.product)
+        for name, task in (self.process or {}).items():
+            for selector in task.select or []:
+                try:
+                    provider.check_selector(selector)
+                except ValueError as e:
+                    raise ValueError(f"process task {name!r}: {e}") from e
+        return self
 
     def get_default_grib_path(self) -> str:
         """
