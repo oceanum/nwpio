@@ -32,7 +32,7 @@ dependencies = [
     "cfgrib",
     "zarr<3",
     "dask",
-    "click",
+    "typer>=0.12",
     "pydantic",
     "pydantic-settings",
     "python-dateutil",
