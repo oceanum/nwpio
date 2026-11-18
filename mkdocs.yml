@@ -70,6 +70,7 @@ nav:
   - User Guide:
       - Downloading Data: guide/downloading.md
       - Processing to Zarr: guide/processing.md
+      - Byte-range Fetch: guide/byte-range-fetch.md
       - Complete Workflow: guide/workflow.md
       - Data Sources: guide/data-sources.md
       - ECMWF Variables: guide/ecmwf-variables.md

@@ -41,6 +41,7 @@ dependencies = [
     "gcsfs",
     "s3fs",
     "pyyaml",
+    "requests",
 ]
 
 [project.optional-dependencies]

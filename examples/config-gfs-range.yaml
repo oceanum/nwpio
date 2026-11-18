@@ -1,0 +1,27 @@
+# GFS processed straight from the source by byte range: only the selected
+# messages of each file are downloaded. See docs/guide/byte-range-fetch.md.
+#
+#   nwpio check-select --config config-gfs-range.yaml --cycle 2026-11-17T06:00:00
+#   nwpio run --process-from-source --config config-gfs-range.yaml --cycle 2026-11-17T06:00:00
+
+download:
+  product: gfs
+  resolution: 0p25
+  max_lead_time: 240
+
+process:
+  wind10m:
+    fetch: range
+    select:
+      - {var: UGRD, level: 10 m above ground, step: instant}
+      - {var: VGRD, level: 10 m above ground, step: instant}
+    variables: [u10, v10]
+    filter_by_keys: {typeOfLevel: heightAboveGround, level: 10, shortName: [10u, 10v]}
+    zarr_path: /tmp/nwp-data/gfs-wind10m-{cycle:%Y%m%dT%H}.zarr
+  pratesfc:
+    fetch: range
+    select:
+      - {var: PRATE, level: surface, step: instant}
+    variables: [prate]
+    filter_by_keys: {stepType: instant, typeOfLevel: surface, shortName: prate}
+    zarr_path: /tmp/nwp-data/gfs-pratesfc-{cycle:%Y%m%dT%H}.zarr
