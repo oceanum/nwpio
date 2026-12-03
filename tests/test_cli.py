@@ -1,5 +1,6 @@
 """Tests for the command-line interface."""
 
+import re
 from unittest.mock import patch
 
 import pytest
@@ -78,8 +79,10 @@ def config_file(tmp_path):
 def test_command_options(command):
     result = invoke(command, "--help")
     assert result.exit_code == 0
+    # Help is styled with ANSI codes when a terminal is forced, as in GitHub Actions
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     for option in OPTIONS[command]:
-        assert option in result.output
+        assert option in output
 
 
 def test_version():
