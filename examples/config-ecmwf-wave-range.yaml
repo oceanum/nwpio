@@ -1,0 +1,28 @@
+# ECMWF deterministic wave forecast, processed straight from the source by byte
+# range. See docs/guide/byte-range-fetch.md.
+#
+# Works for any of the four daily cycles and for any cycle since the open data
+# began: the bucket layout is resolved from the cycle date.
+#
+#   nwpio check-select --config config-ecmwf-wave-range.yaml --cycle 2026-12-01T06:00:00
+#   nwpio run --process-from-source --config config-ecmwf-wave-range.yaml --cycle 2026-12-01T06:00:00
+
+download:
+  product: ecmwf-wave
+  resolution: 0p25  # 0p4-beta (2023-01-18 to 2025-02-25), 0p25 (2024-01-31 on), 0p1 (2026-10-20 on)
+  # 0 and 3 h are the nowcast steps; 6 and 9 h bridge one missed cycle
+  max_lead_time: 9
+
+process:
+  wave:
+    fetch: range
+    select:
+      - {param: swh, levtype: sfc}
+      - {param: mwd, levtype: sfc}
+      - {param: mwp, levtype: sfc}
+      - {param: pp1d, levtype: sfc}
+      - {param: mp2, levtype: sfc}
+    variables: [swh, mwd, mwp, pp1d, mp2]
+    filter_by_keys: {shortName: [swh, mwd, mwp, pp1d, mp2]}
+    zarr_path: /tmp/nwp-data/ecmwf-wave-0p25-{cycle:%Y%m%dT%H}.zarr
+    chunks: {time: -1, longitude: 128, latitude: 128}

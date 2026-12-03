@@ -240,6 +240,12 @@ inventory` and `nwpio check-select` derive and check `select` entries. See
   - **GCS**: `gs://ecmwf-open-data` (official ECMWF bucket)
   - **AWS**: `s3://ecmwf-forecasts` (alternative source)
 
+### ECMWF wave
+- Product: `ecmwf-wave`, the deterministic wave forecast, by byte-range fetch only
+- Resolutions: 0p4-beta (2023-01-18 to 2025-02-25), 0p25 (from 2024-01-31), 0p1 (from 2026-10-20)
+- Cycles: 00z, 06z, 12z, 18z
+- See [docs/guide/byte-range-fetch.md](docs/guide/byte-range-fetch.md#ecmwf-wave-forecasts)
+
 ## Architecture
 
 ```

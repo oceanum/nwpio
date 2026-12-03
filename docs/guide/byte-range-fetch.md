@@ -37,7 +37,7 @@ appear in `select`.
 | Product | Index | Fields for `select` |
 |---|---|---|
 | GFS | `<file>.idx` | `var`, `level`, `step` |
-| ECMWF HRES, ENS | `<file>.index` in place of `.grib2` | any field of the index except `date`, `time`, `step`: `param`, `levtype`, `levelist`, `number`, `type`, `stream`, ... |
+| ECMWF HRES, ENS, wave | `<file>.index` in place of `.grib2` | any field of the index except `date`, `time`, `step`: `param`, `levtype`, `levelist`, `number`, `type`, `stream`, ... |
 
 For GFS, `var` and `level` are the idx columns as written (`UGRD`,
 `10 m above ground`). `step` is derived from the forecast column:
@@ -191,6 +191,64 @@ is looked for on the other mirrors before the cycle is declared incomplete, and
 the task still fails if any expected lead time cannot be fetched.
 
 `source_type` and `source_bucket` do not apply to range fetch.
+
+## ECMWF wave forecasts
+
+The `ecmwf-wave` product is the deterministic wave forecast of ECMWF open data.
+It is served by byte range only: every process task must use `fetch: range`,
+and `nwpio download` does not support it.
+
+```yaml
+download:
+  product: ecmwf-wave
+  resolution: 0p25        # 0p4-beta, 0p25 or 0p1
+  max_lead_time: 9
+
+process:
+  wave:
+    fetch: range
+    select:
+      - {param: swh, levtype: sfc}
+      - {param: mwd, levtype: sfc}
+      - {param: mwp, levtype: sfc}
+      - {param: pp1d, levtype: sfc}
+      - {param: mp2, levtype: sfc}
+    variables: [swh, mwd, mwp, pp1d, mp2]
+    filter_by_keys: {shortName: [swh, mwd, mwp, pp1d, mp2]}
+    zarr_path: gs://bucket/ecmwf-wave-0p25-{cycle:%Y%m%dT%H}.zarr
+```
+
+Unlike the atmospheric products, all four cycles (00z, 06z, 12z, 18z) are
+accepted. Lead times are 3-hourly to 144 h and 6-hourly to 360 h, cut at
+`max_lead_time`. How far a cycle goes has changed over the years and is shorter
+for 06z and 18z; a lead time the cycle does not have fails the task.
+
+What the buckets hold, as listed in December 2026:
+
+| Resolution | Cycles | Parameters |
+|---|---|---|
+| `0p4-beta` | 2023-01-18 00z to 2025-02-25 00z | `swh`, `mwd`, `mwp`, `pp1d`, `mp2` |
+| `0p25` | 2024-01-31 06z onwards | the same five; from 2026-05-12 06z also `h1012`, `h1214`, `h1417`, `h1721`, `h2125`, `h2530`, `cdww`, `wmb` |
+| `0p1` | 2026-10-20 06z onwards | all thirteen |
+
+The directory layout of the buckets changed twice and is resolved from the
+cycle date, so one config works for any cycle:
+
+- until 2024-02-28 00z the path is `YYYYMMDD/HHz/<resolution>/...`, from 06z it
+  is `YYYYMMDD/HHz/ifs/<resolution>/...`;
+- until 2026-05-11 18z the 06z and 18z cycles are in a stream named `scwv`,
+  from 2026-05-12 06z every cycle is in `wave`.
+
+`0p1` files carry a `-sfc` suffix; `file_type` defaults to `sfc` for
+`ecmwf-wave` and need not be set.
+
+The `gcs` mirror starts on 2023-07-12 and lacks many 06z and 18z cycles of 2024
+and early 2025. All of these are on `aws`, which is tried next automatically.
+`aws` often answers downloads with HTTP 503 (SlowDown), so cycles only it holds
+can take several attempts.
+
+From 2026-05-12 06z the fields also cover sea-ice areas, with near-zero wave
+heights where they were missing before.
 
 ## Running a task in shadow
 

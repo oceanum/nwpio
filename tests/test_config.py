@@ -179,3 +179,62 @@ class TestRangeFetchConfig:
         ]
         with pytest.raises(ValueError, match="Unknown mirror"):
             DownloadConfig(**download, mirrors=["gcs", "ecmwf"])
+
+
+def wave_workflow(resolution="0p25", fetch="range", **download):
+    task = {
+        "variables": ["swh"],
+        "zarr_path": "/tmp/wave.zarr",
+        "filter_by_keys": {"shortName": "swh"},
+    }
+    if fetch == "range":
+        task.update(fetch="range", select=[{"param": "swh"}])
+    return WorkflowConfig(
+        download={
+            "product": "ecmwf-wave",
+            "resolution": resolution,
+            "max_lead_time": 3,
+            **download,
+        },
+        process={"wave": task},
+    )
+
+
+@pytest.mark.parametrize("hour", [0, 6, 12, 18])
+def test_ecmwf_wave_accepts_all_four_cycles(hour):
+    config = wave_workflow(cycle=datetime(2026, 12, 1, hour))
+    assert config.download.cycle.hour == hour
+
+
+def test_ecmwf_hres_still_rejects_06z():
+    with pytest.raises(ValueError, match="00z and 12z"):
+        DownloadConfig(
+            product="ecmwf-hres",
+            resolution="0p25",
+            cycle=datetime(2026, 12, 1, 6),
+            max_lead_time=3,
+        )
+
+
+def test_ecmwf_wave_0p1_defaults_to_sfc():
+    assert wave_workflow("0p1").download.file_type == "sfc"
+    assert wave_workflow("0p25").download.file_type is None
+
+
+@pytest.mark.parametrize(
+    "resolution, download, match",
+    [
+        ("0p5", {}, "resolution must be one of"),
+        ("0p1", {"file_type": "pl"}, "only has 'sfc'"),
+        ("0p25", {"file_type": "sfc"}, "only valid for ECMWF 0p1"),
+        ("0p25", {"max_lead_time": 366}, "360"),
+    ],
+)
+def test_ecmwf_wave_rejects_bad_download(resolution, download, match):
+    with pytest.raises(ValueError, match=match):
+        wave_workflow(resolution, **download)
+
+
+def test_ecmwf_wave_requires_range_fetch():
+    with pytest.raises(ValueError, match="only available with fetch: range"):
+        wave_workflow(fetch="file")
