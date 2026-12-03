@@ -1,5 +1,7 @@
 """Tests for the select authoring tools: inventory and check-select."""
 
+import sys
+
 import pytest
 import yaml
 from typer.testing import CliRunner
@@ -227,6 +229,10 @@ class TestCommands:
         assert cli("inventory", "--lead-time", "7").exit_code == 1
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="decoding GRIB with cfgrib crashes the interpreter on the Windows CI runner",
+)
 class TestRunWithRangeFetch:
     def test_run(self, cli, gfs, tmp_path):
         tasks = {"pratesfc": {"select": [GOOD], "fetch": "range"}}

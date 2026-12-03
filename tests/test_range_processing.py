@@ -1,5 +1,6 @@
 """Tests for processing with byte-range fetch, against the whole-file path."""
 
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -8,6 +9,11 @@ import xarray as xr
 from nwpio.config import ProcessConfig
 from nwpio.processor import GribProcessor
 from tests import fakes
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="decoding GRIB with cfgrib crashes the interpreter on the Windows CI runner",
+)
 
 GFS_TASKS = {
     "wind10m": dict(
