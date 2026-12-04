@@ -200,6 +200,28 @@ process:
 
 This needs the `datamesh` extra (`pip install nwpio[datamesh]`) and a `DATAMESH_TOKEN` environment variable. The Docker image includes the extra.
 
+### Byte-range fetch
+
+With `--process-from-source`, a task can download only the GRIB messages it
+needs instead of whole files, by setting `fetch: range` and a `select` list:
+
+```yaml
+process:
+  wind10m:
+    fetch: range
+    select:
+      - {var: UGRD, level: 10 m above ground, step: instant}
+      - {var: VGRD, level: 10 m above ground, step: instant}
+    variables: [u10, v10]
+    filter_by_keys: {typeOfLevel: heightAboveGround, level: 10, shortName: [10u, 10v]}
+    zarr_path: gs://bucket/gfs-wind10m-{cycle:%Y%m%dT%H}.zarr
+```
+
+Every message is verified, failures are retried and then tried on the next
+mirror, and the task fails rather than write an incomplete archive. `nwpio
+inventory` and `nwpio check-select` derive and check `select` entries. See
+[docs/guide/byte-range-fetch.md](docs/guide/byte-range-fetch.md).
+
 ## Supported Products
 
 ### GFS (Global Forecast System)

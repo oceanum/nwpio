@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Tuple
 
 
 @dataclass
@@ -44,6 +44,15 @@ class DataSource:
 
     def _generate_lead_times(self) -> List[int]:
         """Generate lead times based on product intervals."""
+        raise NotImplementedError
+
+    def get_source_keys(self) -> List[Tuple[int, str]]:
+        """Expected lead times and the path of each one's GRIB file relative to
+        the root of any mirror of the product.
+
+        Built from the expected lead times, never from a bucket listing, so a
+        file missing from one mirror is still looked for on the others.
+        """
         raise NotImplementedError
 
     def get_next_lead_time(self) -> int:
@@ -121,6 +130,18 @@ class GFSSource(DataSource):
 
         return files
 
+    def get_source_keys(self) -> List[Tuple[int, str]]:
+        date_str = self.cycle.strftime("%Y%m%d")
+        cycle_str = f"{self.cycle.hour:02d}"
+        return [
+            (
+                lead_time,
+                f"gfs.{date_str}/{cycle_str}/atmos/"
+                f"gfs.t{cycle_str}z.pgrb2.{self.resolution}.f{lead_time:03d}",
+            )
+            for lead_time in self._generate_lead_times()
+        ]
+
     def _generate_lead_times(self) -> List[int]:
         """Generate lead times based on GFS intervals."""
         lead_times = []
@@ -193,6 +214,20 @@ class ECMWFSource(DataSource):
             files = self._discover_gcs_official_files(date_str, cycle_str, product_type)
         self._check_complete(files)
         return files
+
+    def get_source_keys(self) -> List[Tuple[int, str]]:
+        date_str = self.cycle.strftime("%Y%m%d")
+        cycle_str = f"{self.cycle.hour:02d}"
+        stream, suffix = ("enfo", "ef") if self.is_ensemble else ("oper", "fc")
+        return [
+            (
+                lead_time,
+                f"{date_str}/{cycle_str}z/ifs/{self.resolution}/{stream}/"
+                f"{date_str}{cycle_str}0000-{lead_time}h-{stream}-{suffix}"
+                f"{self.file_suffix}.grib2",
+            )
+            for lead_time in self._generate_lead_times()
+        ]
 
     def _check_complete(self, files: List[GribFileSpec]) -> None:
         """Raise if any expected lead time up to max_lead_time was not found.

@@ -1,8 +1,9 @@
 """Process GRIB files and convert to Zarr format."""
 
 import logging
+import tempfile
 from pathlib import Path
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 import fsspec
 import xarray as xr
@@ -11,6 +12,9 @@ from tqdm import tqdm
 
 from nwpio.config import ProcessConfig
 from nwpio.utils import is_gcs_path, parse_gcs_path
+
+if TYPE_CHECKING:
+    from nwpio.rangefetch import RangeFetcher
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +27,7 @@ class GribProcessor:
         config: ProcessConfig,
         cycle: Optional[str] = None,
         grib_file_list: Optional[List[str]] = None,
+        fetcher: Optional["RangeFetcher"] = None,
     ):
         """
         Initialize processor.
@@ -32,10 +37,18 @@ class GribProcessor:
             cycle: Optional cycle datetime for path formatting
             grib_file_list: Optional explicit list of GRIB file paths to process.
                            If provided, overrides grib_path discovery.
+            fetcher: Byte-range fetcher. If provided, grib_file_list holds paths
+                    relative to the fetcher's mirrors and only the messages named
+                    by config.select are fetched from each file.
         """
         self.config = config
         self.cycle = cycle
         self.grib_file_list = grib_file_list
+        self.fetcher = fetcher
+        if fetcher is not None and not (config.select and config.filter_by_keys):
+            raise ValueError("Byte-range fetch requires select and filter_by_keys")
+        if fetcher is not None and not grib_file_list:
+            raise ValueError("Byte-range fetch requires an explicit file list")
         logger.debug(
             f"GribProcessor initialized with cycle: {cycle} (type: {type(cycle)})"
         )
@@ -86,6 +99,9 @@ class GribProcessor:
 
         if not datasets:
             raise ValueError("No datasets could be loaded from GRIB files")
+
+        if self.fetcher is not None:
+            logger.info(f"Byte-range fetch: {self.fetcher.summary()}")
 
         # Combine datasets along time dimension
         logger.info("Combining datasets...")
@@ -294,6 +310,9 @@ class GribProcessor:
             # Collect results with progress bar
             with tqdm(total=len(grib_files), desc="Loading GRIB files") as pbar:
                 for future in as_completed(future_to_file):
+                    pbar.update(1)
+                    if future.cancelled():
+                        continue
                     grib_file = future_to_file[future]
                     try:
                         ds = future.result()
@@ -303,7 +322,11 @@ class GribProcessor:
                             failed_files.append((grib_file, "Returned None"))
                     except Exception as e:
                         failed_files.append((grib_file, str(e)))
-                    pbar.update(1)
+                    if failed_files and self.fetcher is not None:
+                        # Range fetch has already tried every mirror for this
+                        # file, so the task cannot succeed: stop asking for more
+                        for pending in future_to_file:
+                            pending.cancel()
 
         # Report any failures
         if failed_files:
@@ -334,10 +357,24 @@ class GribProcessor:
             backend_kwargs["filter_by_keys"] = self.config.filter_by_keys
 
         # Load with cfgrib engine
-        # For GCS paths, we need to use fsspec to open the file
-        if is_gcs_path(file_path):
-            import tempfile
-
+        if self.fetcher is not None:
+            # Fetch only the selected messages into a temp GRIB file
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".grib") as tmp:
+                tmp_path = tmp.name
+            try:
+                self.fetcher.fetch_file(file_path, self.config.select, tmp_path)
+                self._check_select_agrees_with_filter(tmp_path, file_path)
+                ds = xr.open_dataset(
+                    tmp_path,
+                    engine="cfgrib",
+                    chunks="auto",
+                    backend_kwargs=backend_kwargs,
+                )
+                # Load into memory so we can delete the temp file
+                ds = ds.load()
+            finally:
+                Path(tmp_path).unlink(missing_ok=True)
+        elif is_gcs_path(file_path):
             from nwpio.utils import get_gcs_client
 
             # Download to temp file since cfgrib doesn't support GCS directly.
@@ -359,9 +396,9 @@ class GribProcessor:
                 # Load into memory so we can delete the temp file
                 ds = ds.load()
             finally:
-                import os
-
-                os.unlink(tmp_path)
+                # download_to_filename removes the file itself when the download
+                # fails, and a second error here would hide the real one
+                Path(tmp_path).unlink(missing_ok=True)
         else:
             ds = xr.open_dataset(
                 file_path,
@@ -395,6 +432,14 @@ class GribProcessor:
             requested_vars = set(self.config.variables)
             found_vars = requested_vars & available_vars
 
+            if self.fetcher is not None and found_vars != requested_vars:
+                raise ValueError(
+                    f"File {file_path}: requested variables "
+                    f"{sorted(requested_vars - found_vars)} missing from the fetched "
+                    f"messages, decoded: {sorted(available_vars)}. select and "
+                    "variables/filter_by_keys do not describe the same messages."
+                )
+
             if not found_vars:
                 logger.warning(
                     f"File {file_path}: None of the requested variables {requested_vars} "
@@ -404,6 +449,32 @@ class GribProcessor:
                 return None
 
         return ds
+
+    def _check_select_agrees_with_filter(self, grib_path: str, source: str) -> None:
+        """Raise unless every fetched message passes filter_by_keys.
+
+        select chooses what is downloaded and filter_by_keys what is decoded. If
+        a selector picks the wrong message (say an averaged field where the
+        filter wants the instantaneous one) the filter drops it, and without
+        this check the result would silently lack that field. The count uses
+        cfgrib's own index, so it applies the filter exactly as decoding does.
+        """
+        from cfgrib import dataset, messages
+
+        stream = messages.FileStream(grib_path)
+        counts = []
+        for filter_by_keys in ({}, self.config.filter_by_keys):
+            index = dataset.open_fileindex(
+                stream, indexpath="", filter_by_keys=filter_by_keys
+            )
+            counts.append(sum(len(ids) for _, ids in index.field_ids_index))
+        fetched, kept, expected = counts[0], counts[1], len(self.config.select)
+        if not fetched == kept == expected:
+            raise ValueError(
+                f"File {source}: select names {expected} messages, {fetched} were "
+                f"fetched and {kept} pass filter_by_keys {self.config.filter_by_keys}. "
+                "select and filter_by_keys must describe the same messages."
+            )
 
     def _format_grib_path(self) -> str:
         """

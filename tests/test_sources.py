@@ -63,3 +63,51 @@ def test_unpublished_cycle_raises():
         fs.return_value.ls.side_effect = FileNotFoundError
         with pytest.raises(FileNotFoundError, match="5 lead times missing"):
             make_source(12).get_file_list()
+
+
+def test_gfs_source_keys():
+    from nwpio.sources import GFSSource
+
+    source = GFSSource(
+        product="gfs",
+        resolution="0p25",
+        cycle=datetime(2026, 11, 17, 12),
+        max_lead_time=240,
+        source_bucket="global-forecast-system",
+        destination_bucket=None,
+    )
+    keys = source.get_source_keys()
+    assert len(keys) == 161
+    assert keys[0] == (0, "gfs.20261117/12/atmos/gfs.t12z.pgrb2.0p25.f000")
+    assert keys[-1] == (240, "gfs.20261117/12/atmos/gfs.t12z.pgrb2.0p25.f240")
+    # The same files as the whole-file path, relative to the bucket
+    bucket = "gs://global-forecast-system/"
+    assert [bucket + key for _, key in keys] == [
+        f.source_path for f in source.get_file_list()
+    ]
+
+
+def test_ecmwf_source_keys_need_no_listing():
+    """Expected lead times, even ones the primary bucket has not listed."""
+    with patch("fsspec.filesystem") as fs:
+        keys = make_source(12).get_source_keys()
+    fs.assert_not_called()
+    prefix = "20261021/00z/ifs/0p1/oper/20261021000000"
+    assert keys == [
+        (lt, f"{prefix}-{lt}h-oper-fc-sfc.grib2") for lt in (0, 3, 6, 9, 12)
+    ]
+
+
+def test_ecmwf_ens_source_keys():
+    source = ECMWFSource(
+        product="ecmwf-ens",
+        resolution="0p25",
+        cycle=datetime(2026, 11, 17, 12),
+        max_lead_time=3,
+        source_bucket=BUCKET,
+        destination_bucket=None,
+    )
+    assert source.get_source_keys() == [
+        (0, "20261117/12z/ifs/0p25/enfo/20261117120000-0h-enfo-ef.grib2"),
+        (3, "20261117/12z/ifs/0p25/enfo/20261117120000-3h-enfo-ef.grib2"),
+    ]

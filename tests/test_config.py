@@ -102,3 +102,80 @@ def test_file_type_rejected_for_unsplit_products():
         DownloadConfig(
             product="ecmwf-hres", resolution="0p25", file_type="sfc", max_lead_time=120
         )
+
+
+class TestRangeFetchConfig:
+    """Byte-range fetch options."""
+
+    def task(self, **kwargs):
+        base = dict(variables=["u10"], zarr_path="out.zarr")
+        return ProcessConfig(**{**base, **kwargs})
+
+    def workflow(self, product="gfs", **task):
+        return WorkflowConfig(
+            download=dict(product=product, resolution="0p25", max_lead_time=6),
+            process={"task": dict(variables=["u10"], zarr_path="out.zarr", **task)},
+        )
+
+    def test_whole_file_is_the_default(self):
+        config = self.task()
+        assert config.fetch == "file"
+        assert config.select is None
+
+    def test_range_requires_select_and_filter(self):
+        select = [{"var": "UGRD", "level": "10 m above ground"}]
+        with pytest.raises(ValueError, match="requires a non-empty select"):
+            self.task(fetch="range", filter_by_keys={"level": 10})
+        with pytest.raises(ValueError, match="requires a non-empty select"):
+            self.task(fetch="range", filter_by_keys={"level": 10}, select=[])
+        with pytest.raises(ValueError, match="requires filter_by_keys"):
+            self.task(fetch="range", select=select)
+        config = self.task(fetch="range", select=select, filter_by_keys={"level": 10})
+        assert config.select == select
+
+    def test_select_allowed_without_range(self):
+        """select can sit in a config before the task is switched over."""
+        config = self.task(select=[{"var": "UGRD"}])
+        assert config.fetch == "file"
+
+    def test_select_numbers_become_text(self):
+        config = self.task(select=[{"param": "t", "levelist": 850, "number": 7}])
+        assert config.select == [{"param": "t", "levelist": "850", "number": "7"}]
+
+    @pytest.mark.parametrize(
+        "select, match",
+        [
+            ({"var": "UGRD"}, "list of mappings"),
+            (["UGRD"], "list of mappings"),
+            ([{}], "cannot be empty"),
+            ([{"var": True}], "must be text or an integer"),
+            ([{"var": None}], "must be text or an integer"),
+            ([{"var": ["UGRD", "VGRD"]}], "must be text or an integer"),
+            ([{"var": "UGRD", "level": "a"}, {"level": "a", "var": "UGRD"}], "duplic"),
+        ],
+    )
+    def test_bad_select(self, select, match):
+        with pytest.raises(ValueError, match=match):
+            self.task(select=select)
+
+    def test_gfs_select_fields_checked(self):
+        self.workflow(select=[{"var": "PRATE", "level": "surface", "step": "instant"}])
+        with pytest.raises(ValueError, match="'task'.*Unknown select field"):
+            self.workflow(select=[{"param": "10u"}])
+        with pytest.raises(ValueError, match="Unknown step kind"):
+            self.workflow(select=[{"var": "PRATE", "step": "avg"}])
+
+    def test_ecmwf_select_cannot_name_a_lead_time(self):
+        self.workflow("ecmwf-hres", select=[{"param": "10u", "levtype": "sfc"}])
+        with pytest.raises(ValueError, match="change with the cycle or lead time"):
+            self.workflow("ecmwf-hres", select=[{"param": "10u", "step": 3}])
+
+    def test_mirrors(self):
+        download = dict(product="gfs", resolution="0p25", max_lead_time=6)
+        assert DownloadConfig(**download).mirrors is None
+        assert DownloadConfig(**download, mirrors=["aws", "gcs"]).mirrors == [
+            "aws",
+            "gcs",
+        ]
+        with pytest.raises(ValueError, match="Unknown mirror"):
+            DownloadConfig(**download, mirrors=["gcs", "ecmwf"])
