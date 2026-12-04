@@ -10,8 +10,11 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 class DownloadConfig(BaseModel):
     """Configuration for downloading GRIB files."""
 
-    product: Literal["gfs", "ecmwf-hres", "ecmwf-ens"] = Field(
-        description="NWP product to download"
+    product: Literal["gfs", "ecmwf-hres", "ecmwf-ens", "ecmwf-wave"] = Field(
+        description="NWP product. 'ecmwf-wave' is the ECMWF deterministic wave "
+        "forecast, available for byte-range fetch only (process tasks with "
+        "fetch: range), at resolutions 0p4-beta, 0p25 and 0p1 and for the 00z, "
+        "06z, 12z and 18z cycles."
     )
     resolution: str = Field(
         description="Model resolution (e.g., '0p25' for 0.25 degrees)"
@@ -34,7 +37,8 @@ class DownloadConfig(BaseModel):
     file_type: Optional[Literal["sfc", "pl"]] = Field(
         default=None,
         description="ECMWF 0p1 only: which split file to fetch, 'sfc' (surface) or 'pl' (pressure levels). "
-        "Required for ECMWF 0p1, must be unset otherwise.",
+        "Required for ECMWF 0p1, must be unset otherwise. ecmwf-wave 0p1 only "
+        "has 'sfc' files and defaults to it.",
     )
     mirrors: Optional[List[str]] = Field(
         default=None,
@@ -75,7 +79,7 @@ class DownloadConfig(BaseModel):
         # Default buckets for each product
         if self.product == "gfs":
             self.source_bucket = "global-forecast-system"
-        elif self.product in ["ecmwf-hres", "ecmwf-ens"]:
+        elif self.product in ["ecmwf-hres", "ecmwf-ens", "ecmwf-wave"]:
             if self.source_type == "aws":
                 self.source_bucket = "ecmwf-forecasts"
             else:  # gcs (default)
@@ -90,6 +94,24 @@ class DownloadConfig(BaseModel):
     @model_validator(mode="after")
     def validate_file_type(self) -> "DownloadConfig":
         """ECMWF 0p1 files are split into -sfc and -pl, other products are not."""
+        if self.product == "ecmwf-wave":
+            from nwpio.sources import ECMWFWaveSource
+
+            if self.resolution not in ECMWFWaveSource.RESOLUTIONS:
+                raise ValueError(
+                    f"ecmwf-wave resolution must be one of "
+                    f"{list(ECMWFWaveSource.RESOLUTIONS)}, got {self.resolution!r}"
+                )
+            if self.resolution == "0p1":
+                if self.file_type == "pl":
+                    raise ValueError("ecmwf-wave 0p1 only has 'sfc' files")
+                self.file_type = "sfc"
+            elif self.file_type is not None:
+                raise ValueError(
+                    f"file_type is only valid for ECMWF 0p1, got {self.product} "
+                    f"{self.resolution}"
+                )
+            return self
         split = self.product in ["ecmwf-hres", "ecmwf-ens"] and self.resolution == "0p1"
         if split and self.file_type is None:
             raise ValueError(
@@ -122,7 +144,7 @@ class DownloadConfig(BaseModel):
         if cycle_hour not in [0, 6, 12, 18]:
             raise ValueError(f"Cycle hour must be 0, 6, 12, or 18, got {cycle_hour}")
 
-        # ECMWF only supports 00z and 12z
+        # ECMWF only supports 00z and 12z, except the wave product
         if product in ["ecmwf-hres", "ecmwf-ens"]:
             if cycle_hour not in [0, 12]:
                 raise ValueError(
@@ -142,6 +164,8 @@ class DownloadConfig(BaseModel):
             raise ValueError(f"ECMWF HRES max lead time is 360 hours, got {v}")
         elif product == "ecmwf-ens" and v > 360:
             raise ValueError(f"ECMWF ENS max lead time is 360 hours, got {v}")
+        elif product == "ecmwf-wave" and v > 360:
+            raise ValueError(f"ECMWF wave max lead time is 360 hours, got {v}")
         return v
 
 
@@ -288,6 +312,11 @@ class WorkflowConfig(BaseModel):
 
         provider = get_provider(self.download.product)
         for name, task in (self.process or {}).items():
+            if self.download.product == "ecmwf-wave" and task.fetch != "range":
+                raise ValueError(
+                    f"process task {name!r}: ecmwf-wave is only available with "
+                    "fetch: range"
+                )
             for selector in task.select or []:
                 try:
                     provider.check_selector(selector)

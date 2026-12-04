@@ -539,6 +539,75 @@ class ECMWFSource(DataSource):
                 return None
 
 
+class ECMWFWaveSource(DataSource):
+    """ECMWF open data deterministic wave forecasts (HRES-WAM).
+
+    Served for byte-range fetch only: ``get_source_keys`` gives the path of each
+    lead time's file, built from the cycle alone. The layout of the open data
+    buckets changed twice, so the path depends on the cycle date:
+
+    - until 2024-02-28 00z the resolution directory sits directly under the
+      cycle (``YYYYMMDD/HHz/0p25/...``), from 06z it is under ``ifs/``;
+    - until 2026-05-11 18z the 06z and 18z cycles are in a stream named
+      ``scwv``, from 2026-05-12 06z every cycle uses ``wave``.
+
+    0p1 files carry a ``-sfc`` suffix, the other resolutions none.
+    """
+
+    RESOLUTIONS = ("0p4-beta", "0p25", "0p1")
+    # First cycle with the resolution directory under ifs/
+    IFS_PREFIX_FROM = datetime(2024, 2, 28, 6)
+    # First 06z/18z cycle published in the wave stream instead of scwv
+    WAVE_STREAM_FROM = datetime(2026, 5, 12, 6)
+
+    def __init__(self, *args, file_type=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.file_suffix = f"-{file_type}" if file_type else ""
+
+    @property
+    def stream(self) -> str:
+        """Stream holding this cycle, in both the directory and the file name."""
+        cycle = self.cycle.replace(tzinfo=None)
+        if cycle.hour in (6, 18) and cycle < self.WAVE_STREAM_FROM:
+            return "scwv"
+        return "wave"
+
+    def get_source_keys(self) -> List[Tuple[int, str]]:
+        cycle = self.cycle.replace(tzinfo=None)
+        date_str = cycle.strftime("%Y%m%d")
+        cycle_str = f"{cycle.hour:02d}"
+        model = "ifs/" if cycle >= self.IFS_PREFIX_FROM else ""
+        stream = self.stream
+        return [
+            (
+                lead_time,
+                f"{date_str}/{cycle_str}z/{model}{self.resolution}/{stream}/"
+                f"{date_str}{cycle_str}0000-{lead_time}h-{stream}-fc"
+                f"{self.file_suffix}.grib2",
+            )
+            for lead_time in self._generate_lead_times()
+        ]
+
+    def get_file_list(self) -> List[GribFileSpec]:
+        raise NotImplementedError(
+            "ecmwf-wave is only available with --process-from-source and "
+            "process tasks using fetch: range"
+        )
+
+    def _generate_lead_times(self) -> List[int]:
+        """3-hourly to 144h, then 6-hourly to 360h, up to max_lead_time.
+
+        How far a cycle goes has changed over the years and differs between
+        00z/12z and 06z/18z. Asking for a lead time a cycle does not have fails
+        the fetch, it is never skipped.
+        """
+        lead_times = list(range(0, 145, 3)) + list(range(150, 361, 6))
+        return [lt for lt in lead_times if lt <= self.max_lead_time]
+
+    def get_next_lead_time(self) -> int:
+        return None
+
+
 def create_data_source(
     product: str,
     resolution: str,
@@ -574,6 +643,18 @@ def create_data_source(
             destination_prefix=destination_prefix,
             local_download_dir=local_download_dir,
             source_type=source_type,
+            file_type=file_type,
+        )
+    elif product == "ecmwf-wave":
+        return ECMWFWaveSource(
+            product=product,
+            resolution=resolution,
+            cycle=cycle,
+            max_lead_time=max_lead_time,
+            source_bucket=source_bucket,
+            destination_bucket=destination_bucket,
+            destination_prefix=destination_prefix,
+            local_download_dir=local_download_dir,
             file_type=file_type,
         )
     else:

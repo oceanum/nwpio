@@ -111,3 +111,98 @@ def test_ecmwf_ens_source_keys():
         (0, "20261117/12z/ifs/0p25/enfo/20261117120000-0h-enfo-ef.grib2"),
         (3, "20261117/12z/ifs/0p25/enfo/20261117120000-3h-enfo-ef.grib2"),
     ]
+
+
+def wave_keys(resolution, cycle, file_type=None, max_lead_time=3):
+    from nwpio.sources import create_data_source
+
+    source = create_data_source(
+        product="ecmwf-wave",
+        resolution=resolution,
+        cycle=cycle,
+        max_lead_time=max_lead_time,
+        source_bucket=BUCKET,
+        destination_bucket=None,
+        file_type=file_type,
+    )
+    return source.get_source_keys()
+
+
+@pytest.mark.parametrize(
+    "resolution, cycle, file_type, first",
+    [
+        # resolution directly under the cycle until 2024-02-28 00z
+        (
+            "0p4-beta",
+            datetime(2023, 1, 18, 0),
+            None,
+            "20230118/00z/0p4-beta/wave/20230118000000-0h-wave-fc.grib2",
+        ),
+        (
+            "0p25",
+            datetime(2024, 2, 28, 0),
+            None,
+            "20240228/00z/0p25/wave/20240228000000-0h-wave-fc.grib2",
+        ),
+        # under ifs/ from 2024-02-28 06z, 06z and 18z in the scwv stream
+        (
+            "0p25",
+            datetime(2024, 2, 28, 6),
+            None,
+            "20240228/06z/ifs/0p25/scwv/20240228060000-0h-scwv-fc.grib2",
+        ),
+        (
+            "0p4-beta",
+            datetime(2023, 7, 13, 18),
+            None,
+            "20230713/18z/0p4-beta/scwv/20230713180000-0h-scwv-fc.grib2",
+        ),
+        (
+            "0p25",
+            datetime(2026, 5, 11, 18),
+            None,
+            "20260511/18z/ifs/0p25/scwv/20260511180000-0h-scwv-fc.grib2",
+        ),
+        # every cycle in the wave stream from 2026-05-12 06z
+        (
+            "0p25",
+            datetime(2026, 5, 12, 6),
+            None,
+            "20260512/06z/ifs/0p25/wave/20260512060000-0h-wave-fc.grib2",
+        ),
+        (
+            "0p1",
+            datetime(2026, 12, 1, 18),
+            "sfc",
+            "20261201/18z/ifs/0p1/wave/20261201180000-0h-wave-fc-sfc.grib2",
+        ),
+    ],
+)
+def test_ecmwf_wave_source_keys_follow_bucket_layout(
+    resolution, cycle, file_type, first
+):
+    keys = wave_keys(resolution, cycle, file_type)
+    assert [lt for lt, _ in keys] == [0, 3]
+    assert keys[0][1] == first
+    assert keys[1][1] == first.replace("-0h-", "-3h-")
+
+
+def test_ecmwf_wave_lead_times():
+    keys = wave_keys("0p25", datetime(2026, 12, 1, 0), max_lead_time=360)
+    lead_times = [lt for lt, _ in keys]
+    assert lead_times == list(range(0, 145, 3)) + list(range(150, 361, 6))
+
+
+def test_ecmwf_wave_has_no_whole_file_listing():
+    from nwpio.sources import ECMWFWaveSource
+
+    source = ECMWFWaveSource(
+        product="ecmwf-wave",
+        resolution="0p25",
+        cycle=datetime(2026, 12, 1, 0),
+        max_lead_time=3,
+        source_bucket=BUCKET,
+        destination_bucket=None,
+    )
+    with pytest.raises(NotImplementedError, match="fetch: range"):
+        source.get_file_list()

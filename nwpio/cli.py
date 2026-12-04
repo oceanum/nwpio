@@ -33,6 +33,7 @@ class Product(str, Enum):
     gfs = "gfs"
     ecmwf_hres = "ecmwf-hres"
     ecmwf_ens = "ecmwf-ens"
+    ecmwf_wave = "ecmwf-wave"
 
 
 class FileType(str, Enum):

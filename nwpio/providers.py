@@ -257,6 +257,7 @@ PROVIDERS = {
     "gfs": GFSProvider,
     "ecmwf-hres": ECMWFProvider,
     "ecmwf-ens": ECMWFProvider,
+    "ecmwf-wave": ECMWFProvider,
 }
 
 
