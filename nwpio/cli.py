@@ -501,7 +501,13 @@ def run(
                         process_config,
                         cycle=workflow_config.download.cycle,
                         grib_file_list=range_keys,
-                        fetcher=RangeFetcher(provider, mirrors),
+                        fetcher=RangeFetcher(
+                            provider,
+                            mirrors,
+                            retries=workflow_config.download.fetch_retries,
+                            backoff=workflow_config.download.fetch_backoff,
+                            max_backoff=workflow_config.download.fetch_max_backoff,
+                        ),
                     )
                 else:
                     processor = GribProcessor(

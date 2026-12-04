@@ -47,6 +47,27 @@ class DownloadConfig(BaseModel):
         "in its built-in order, GFS: [gcs, aws, nomads], ECMWF: [gcs, aws, ecmwf]. "
         "source_type and source_bucket do not apply to byte-range fetch.",
     )
+    fetch_retries: int = Field(
+        default=5,
+        ge=0,
+        description="Byte-range fetch only: extra attempts for a request that "
+        "fails in a retryable way (timeout, HTTP 408/425/429/5xx, short or "
+        "corrupt body) before the file is tried on the next mirror. Raise it for "
+        "cycles only the aws mirror holds: it can answer HTTP 503 (SlowDown) for "
+        "minutes at a time.",
+    )
+    fetch_backoff: float = Field(
+        default=1.0,
+        gt=0,
+        description="Byte-range fetch only: seconds before the first retry of a "
+        "request, doubling for each later one up to fetch_max_backoff.",
+    )
+    fetch_max_backoff: float = Field(
+        default=60.0,
+        gt=0,
+        description="Byte-range fetch only: longest wait in seconds between two "
+        "attempts of a request.",
+    )
     destination_bucket: Optional[str] = Field(
         default=None,
         description="Destination GCS bucket for downloaded files (if None, downloads to local)",

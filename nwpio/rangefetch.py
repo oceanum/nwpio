@@ -157,9 +157,12 @@ class RangeFetcher:
         provider: Provider of the files.
         mirrors: Mirrors to try in order, default the provider's own order.
         retries: Extra attempts for a request that fails in a retryable way.
-            The default rides out about half a minute of trouble per request,
-            which the S3 mirrors need: they answer bursts with HTTP 503.
+            The default rides out about half a minute of trouble per request.
+            The S3 mirrors can answer HTTP 503 (SlowDown) for minutes at a
+            time, which needs more retries.
         backoff: Seconds before the first retry, doubling for each later one.
+        max_backoff: Longest wait in seconds between two attempts, so that
+            many retries stay evenly spaced instead of doubling forever.
         timeout: Connect and read timeouts in seconds.
         session: Object with a requests-like ``get``, default one
             ``requests.Session`` per thread.
@@ -172,6 +175,7 @@ class RangeFetcher:
         mirrors: Optional[Sequence[Mirror]] = None,
         retries: int = 5,
         backoff: float = 1.0,
+        max_backoff: float = 60.0,
         timeout: tuple = (10, 120),
         session=None,
         sleep: Callable[[float], None] = time.sleep,
@@ -180,6 +184,7 @@ class RangeFetcher:
         self.mirrors = list(mirrors) if mirrors else provider.get_mirrors()
         self.retries = retries
         self.backoff = backoff
+        self.max_backoff = max_backoff
         self.timeout = timeout
         self._session = session
         self._sleep = sleep
@@ -423,7 +428,8 @@ class RangeFetcher:
                     raise FetchError(
                         f"{what}: {e} (gave up after {attempt + 1} attempts)"
                     ) from e
-                delay = self.backoff * 2**attempt * (1 + random.random() / 4)
+                delay = min(self.backoff * 2**attempt, self.max_backoff)
+                delay *= 1 + random.random() / 4
                 logger.warning(
                     f"{what}: {e}, retry {attempt + 1}/{self.retries} in {delay:.1f}s"
                 )

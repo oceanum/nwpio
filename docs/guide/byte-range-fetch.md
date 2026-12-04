@@ -160,6 +160,20 @@ HTTP 408/425/429/5xx, short or corrupt body) is retried up to 5 times with
 exponential backoff, about half a minute in all. A missing object (404, or 403
 from a public bucket) is not retried.
 
+The number of retries and the waits are set under `download`:
+
+```yaml
+download:
+  fetch_retries: 5        # extra attempts per request
+  fetch_backoff: 1.0      # seconds before the first retry, doubling each time
+  fetch_max_backoff: 60   # longest wait between two attempts
+```
+
+The `aws` mirrors can answer HTTP 503 (SlowDown) to most requests for minutes
+at a time. For cycles only `aws` holds, raise `fetch_retries` so that a request
+waits this out: `fetch_retries: 15` with `fetch_backoff: 2` keeps trying for
+about ten minutes.
+
 If a mirror cannot deliver a complete, verified file, the next mirror is tried
 from scratch using its own index. The order is `download.mirrors`, by default:
 
@@ -245,7 +259,8 @@ cycle date, so one config works for any cycle:
 The `gcs` mirror starts on 2023-07-12 and lacks many 06z and 18z cycles of 2024
 and early 2025. All of these are on `aws`, which is tried next automatically.
 `aws` often answers downloads with HTTP 503 (SlowDown), so cycles only it holds
-can take several attempts.
+need more patient retries, see [Retries and mirrors](#retries-and-mirrors), and
+few of them should run at once.
 
 From 2026-05-12 06z the fields also cover sea-ice areas, with near-zero wave
 heights where they were missing before.

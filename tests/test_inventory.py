@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from nwpio import inventory as inv
 from nwpio.cli import app
+from tests import fakes
 
 runner = CliRunner()
 PRATE_FILTER = {"stepType": "instant", "typeOfLevel": "surface", "shortName": "prate"}
@@ -251,6 +252,18 @@ class TestRunWithRangeFetch:
         )  # fmt: skip
         assert result.exit_code == 0, result.output
         assert gfs.session.count("storage.googleapis|nomads") == 0
+
+    def test_configured_retries(self, cli, gfs):
+        # One 503 on the primary: without retries the file goes to the next mirror
+        gfs.session.fail(r"storage.googleapis.*f002$", fakes.status(503))
+        tasks = {"pratesfc": {"select": [GOOD], "fetch": "range"}}
+        result = cli(
+            "run", "--process-from-source", tasks=tasks,
+            download={"fetch_retries": 0},
+        )  # fmt: skip
+        assert result.exit_code == 0, result.output
+        assert gfs.session.count(r"storage.googleapis.*f002$") == 1
+        assert gfs.session.count(r"amazonaws.*f002$") == 1
 
     def test_failure_exits_1_without_output(self, cli, gfs, tmp_path):
         for name in ("gcs", "aws", "nomads"):

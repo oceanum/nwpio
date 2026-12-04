@@ -180,6 +180,16 @@ class TestRangeFetchConfig:
         with pytest.raises(ValueError, match="Unknown mirror"):
             DownloadConfig(**download, mirrors=["gcs", "ecmwf"])
 
+    def test_fetch_retries(self):
+        download = dict(product="gfs", resolution="0p25", max_lead_time=6)
+        config = DownloadConfig(**download)
+        assert (config.fetch_retries, config.fetch_backoff) == (5, 1.0)
+        assert config.fetch_max_backoff == 60.0
+        assert DownloadConfig(**download, fetch_retries=0).fetch_retries == 0
+        for bad in ({"fetch_retries": -1}, {"fetch_backoff": 0}):
+            with pytest.raises(ValueError):
+                DownloadConfig(**download, **bad)
+
 
 def wave_workflow(resolution="0p25", fetch="range", **download):
     task = {
