@@ -62,6 +62,17 @@ class GribProcessor:
         Returns:
             Path to output Zarr archive
         """
+        self.skipped = False
+        if self.config.skip_existing:
+            existing = self._existing_zarr()
+            if existing:
+                logger.info(
+                    f"SKIPPED: complete Zarr archive already at {existing} "
+                    "(skip_existing is set)"
+                )
+                self.skipped = True
+                return existing
+
         if self.grib_file_list:
             logger.info(
                 f"Processing {len(self.grib_file_list)} GRIB files from explicit list"
@@ -164,6 +175,27 @@ class GribProcessor:
 
         logger.info("Processing complete")
         return zarr_path
+
+    def _existing_zarr(self) -> Optional[str]:
+        """
+        Return the output path if a complete Zarr archive is already there.
+
+        Complete means .zmetadata is present: it is the last object written, so
+        an archive left by an interrupted write or upload does not count. A path
+        whose placeholders cannot be filled before the data is read (no cycle
+        given) is never treated as existing.
+        """
+        zarr_path = self._format_zarr_path(xr.Dataset())
+        if "{" in zarr_path:
+            logger.warning(
+                f"skip_existing: cannot resolve {zarr_path} without a cycle, "
+                "not skipping"
+            )
+            return None
+        fs, root = fsspec.core.url_to_fs(zarr_path)
+        if fs.exists(f"{root.rstrip('/')}/.zmetadata"):
+            return zarr_path
+        return None
 
     def _update_datamesh(self, datamesh_id: str) -> None:
         """Touch the datamesh datasource so its updated attribute changes."""

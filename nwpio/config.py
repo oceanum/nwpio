@@ -227,6 +227,12 @@ class ProcessConfig(BaseModel):
         description="Chunking specification for Zarr (e.g., {'time': 1, 'latitude': 100})",
     )
     overwrite: bool = Field(default=True, description="Overwrite existing Zarr archive")
+    skip_existing: bool = Field(
+        default=False,
+        description="Skip the task, without fetching anything, when a complete Zarr "
+        "archive (one with .zmetadata, which is written last) is already at "
+        "zarr_path. Takes precedence over overwrite. For resuming a backfill.",
+    )
     timestamp_format: str = Field(
         default="%Y%m%d_%H%M%S",
         description="Format string for {timestamp} placeholder (strftime format)",

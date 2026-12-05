@@ -338,3 +338,61 @@ class TestDatameshUpdate:
         with patch.dict("sys.modules", {"oceanum": None, "oceanum.datamesh": None}):
             with pytest.raises(ImportError, match=r"nwpio\[datamesh\]"):
                 self._processor(tmp_path, "ecmwf_t2m_0p1").process()
+
+
+class TestSkipExisting:
+    """skip_existing leaves a complete archive alone and fetches nothing."""
+
+    def processor(self, tmp_path, cycle="2024-01-01T06:00:00", **kwargs):
+        config = ProcessConfig(
+            grib_path="/tmp/grib",
+            variables=["swh"],
+            zarr_path=str(tmp_path / "wave-{cycle:%Y%m%dT%H}.zarr"),
+            **kwargs,
+        )
+        return GribProcessor(config=config, cycle=cycle, grib_file_list=["a.grib2"])
+
+    def test_off_by_default(self):
+        config = ProcessConfig(variables=["swh"], zarr_path="out.zarr")
+        assert config.skip_existing is False
+
+    def test_complete_archive_is_skipped(self, tmp_path):
+        store = tmp_path / "wave-20240101T06.zarr"
+        store.mkdir()
+        (store / ".zmetadata").write_text("{}")
+        processor = self.processor(tmp_path, skip_existing=True)
+        with patch.object(processor, "_find_grib_files") as find:
+            assert processor.process() == str(store)
+        find.assert_not_called()
+        assert processor.skipped is True
+
+    @pytest.mark.parametrize("partial", [False, True])
+    def test_missing_or_partial_archive_is_processed(self, tmp_path, partial):
+        if partial:
+            store = tmp_path / "wave-20240101T06.zarr"
+            store.mkdir()
+            (store / ".zgroup").write_text("{}")
+        processor = self.processor(tmp_path, skip_existing=True)
+        with patch.object(processor, "_find_grib_files", side_effect=KeyError("ran")):
+            with pytest.raises(KeyError, match="ran"):
+                processor.process()
+        assert processor.skipped is False
+
+    def test_other_cycle_is_not_skipped(self, tmp_path):
+        store = tmp_path / "wave-20240101T00.zarr"
+        store.mkdir()
+        (store / ".zmetadata").write_text("{}")
+        assert self.processor(tmp_path, skip_existing=True)._existing_zarr() is None
+
+    def test_existing_archive_is_processed_when_option_off(self, tmp_path):
+        store = tmp_path / "wave-20240101T06.zarr"
+        store.mkdir()
+        (store / ".zmetadata").write_text("{}")
+        processor = self.processor(tmp_path)
+        with patch.object(processor, "_find_grib_files", side_effect=KeyError("ran")):
+            with pytest.raises(KeyError, match="ran"):
+                processor.process()
+
+    def test_unresolved_path_is_not_skipped(self, tmp_path):
+        processor = self.processor(tmp_path, cycle=None, skip_existing=True)
+        assert processor._existing_zarr() is None

@@ -170,9 +170,29 @@ download:
 ```
 
 The `aws` mirrors can answer HTTP 503 (SlowDown) to most requests for minutes
-at a time. For cycles only `aws` holds, raise `fetch_retries` so that a request
-waits this out: `fetch_retries: 15` with `fetch_backoff: 2` keeps trying for
-about ten minutes.
+at a time. A cycle needs every one of its requests to get through, so for
+cycles only `aws` holds, raise `fetch_retries` until a single request is close
+to certain: `fetch_retries: 40` with `fetch_max_backoff: 30` keeps trying for
+about twenty minutes per request.
+
+### Resuming a backfill
+
+Set `skip_existing: true` on a process task to rerun a backfill without
+repeating the cycles already done:
+
+```yaml
+process:
+  wave:
+    fetch: range
+    skip_existing: true
+    zarr_path: gs://bucket/wave-{cycle:%Y%m%dT%H}.zarr
+```
+
+When a complete archive is already at `zarr_path` the task logs `SKIPPED` and
+ends successfully without a single request to the mirrors. Complete means
+`.zmetadata` is present, which is the last object written, so an archive left
+by an interrupted run is built again. The option takes precedence over
+`overwrite` and is off by default.
 
 If a mirror cannot deliver a complete, verified file, the next mirror is tried
 from scratch using its own index. The order is `download.mirrors`, by default:
