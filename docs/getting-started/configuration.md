@@ -119,6 +119,7 @@ cleanup_grib: false
 | `filter_by_keys` | dict | `null` | GRIB key filters |
 | `chunks` | dict | `null` | Zarr chunking specification |
 | `overwrite` | boolean | `false` | Overwrite existing Zarr |
+| `skip_existing` | boolean | `false` | Skip the task when a complete Zarr (with `.zmetadata`) is already at `zarr_path` |
 
 ### Output Path Formatting
 

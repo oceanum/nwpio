@@ -501,7 +501,13 @@ def run(
                         process_config,
                         cycle=workflow_config.download.cycle,
                         grib_file_list=range_keys,
-                        fetcher=RangeFetcher(provider, mirrors),
+                        fetcher=RangeFetcher(
+                            provider,
+                            mirrors,
+                            retries=workflow_config.download.fetch_retries,
+                            backoff=workflow_config.download.fetch_backoff,
+                            max_backoff=workflow_config.download.fetch_max_backoff,
+                        ),
                     )
                 else:
                     processor = GribProcessor(
@@ -511,9 +517,12 @@ def run(
                     )
                 zarr_path = processor.process()
                 zarr_paths.append(zarr_path)
-                typer.echo(f"Created Zarr archive: {zarr_path}\n")
+                if processor.skipped:
+                    typer.echo(f"Skipped, Zarr archive already complete: {zarr_path}\n")
+                else:
+                    typer.echo(f"Created Zarr archive: {zarr_path}\n")
 
-            typer.echo(f"Created {len(zarr_paths)} Zarr archives")
+            typer.echo(f"Finished {len(zarr_paths)} Zarr archives")
 
         # Cleanup step
         if workflow_config.cleanup_grib and downloaded_files:

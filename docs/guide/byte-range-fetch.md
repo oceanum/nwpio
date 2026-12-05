@@ -160,6 +160,40 @@ HTTP 408/425/429/5xx, short or corrupt body) is retried up to 5 times with
 exponential backoff, about half a minute in all. A missing object (404, or 403
 from a public bucket) is not retried.
 
+The number of retries and the waits are set under `download`:
+
+```yaml
+download:
+  fetch_retries: 5        # extra attempts per request
+  fetch_backoff: 1.0      # seconds before the first retry, doubling each time
+  fetch_max_backoff: 60   # longest wait between two attempts
+```
+
+The `aws` mirrors can answer HTTP 503 (SlowDown) to most requests for minutes
+at a time. A cycle needs every one of its requests to get through, so for
+cycles only `aws` holds, raise `fetch_retries` until a single request is close
+to certain: `fetch_retries: 40` with `fetch_max_backoff: 30` keeps trying for
+about twenty minutes per request.
+
+### Resuming a backfill
+
+Set `skip_existing: true` on a process task to rerun a backfill without
+repeating the cycles already done:
+
+```yaml
+process:
+  wave:
+    fetch: range
+    skip_existing: true
+    zarr_path: gs://bucket/wave-{cycle:%Y%m%dT%H}.zarr
+```
+
+When a complete archive is already at `zarr_path` the task logs `SKIPPED` and
+ends successfully without a single request to the mirrors. Complete means
+`.zmetadata` is present, which is the last object written, so an archive left
+by an interrupted run is built again. The option takes precedence over
+`overwrite` and is off by default.
+
 If a mirror cannot deliver a complete, verified file, the next mirror is tried
 from scratch using its own index. The order is `download.mirrors`, by default:
 
@@ -245,7 +279,8 @@ cycle date, so one config works for any cycle:
 The `gcs` mirror starts on 2023-07-12 and lacks many 06z and 18z cycles of 2024
 and early 2025. All of these are on `aws`, which is tried next automatically.
 `aws` often answers downloads with HTTP 503 (SlowDown), so cycles only it holds
-can take several attempts.
+need more patient retries, see [Retries and mirrors](#retries-and-mirrors), and
+few of them should run at once.
 
 From 2026-05-12 06z the fields also cover sea-ice areas, with near-zero wave
 heights where they were missing before.

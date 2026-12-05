@@ -322,6 +322,17 @@ class TestRetries:
             fetcher.fetch_file(gfs.paths[2], WIND, str(tmp_path / "out.grib"))
         assert gfs.session.count(r"f002$") == 3
 
+    def test_waits_are_capped(self, gfs, make_fetcher, tmp_path):
+        """A throttled mirror is waited out with evenly spaced attempts."""
+        gfs.session.fail(r"storage.googleapis.*f002$", fakes.status(503), times=8)
+        fetcher = make_fetcher(gfs, retries=10, backoff=2, max_backoff=10)
+        result, _ = fetch(fetcher, gfs.paths[2], WIND, tmp_path)
+        assert result.mirror == "gcs" and fetcher.retried == 8
+        # 2, 4, 8, then capped at 10, each with up to a quarter of jitter
+        assert all(s <= 10 * 1.25 for s in fetcher.sleeps)
+        assert all(s >= 10 for s in fetcher.sleeps[3:])
+        assert fetcher.sleeps[0] < 2 * 1.25
+
 
 class TestFallback:
     def test_grib_missing_on_primary(self, gfs, make_fetcher, tmp_path, caplog):
