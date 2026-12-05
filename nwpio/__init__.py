@@ -4,7 +4,7 @@ from nwpio.config import DownloadConfig, ProcessConfig, WorkflowConfig
 from nwpio.downloader import GribDownloader
 from nwpio.processor import GribProcessor
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 __all__ = [
     "DownloadConfig",
     "ProcessConfig",
